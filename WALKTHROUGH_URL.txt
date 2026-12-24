@@ -1,0 +1,3 @@
+Walkthrough video URL: TODO — record a 3-5 minute unlisted Loom or YouTube video
+using docs/WALKTHROUGH_SCRIPT.md, then replace this line with the link.
+Do not submit with this placeholder.

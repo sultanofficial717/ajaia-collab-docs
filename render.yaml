@@ -1,0 +1,25 @@
+# Render Blueprint: one web service + free Postgres.
+# In Render: New > Blueprint > connect this repo. Render provisions the
+# database, injects DATABASE_URL, and generates SESSION_SECRET.
+services:
+  - type: web
+    name: ajaia-collab-docs
+    runtime: node
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ajaia-db
+          property: connectionString
+
+databases:
+  - name: ajaia-db
+    plan: free
+    databaseName: ajaia_docs
