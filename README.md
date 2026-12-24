@@ -133,3 +133,6 @@ samples/             A sample Markdown file to try importing
 - The local file store is for development/review; production must set `DATABASE_URL` (serverless filesystems are ephemeral).
 - `.docx` import preserves headings, lists, bold/italic/underline and links; images, tables and complex Word styles are dropped.
 - No comments, suggestion mode, or PDF export in this slice.
+
+
+Collaboration extras: live presence indicators, comments with quotes and resolve, suggestion mode (propose a replacement for selected text; editors accept/reject), commenter role (comment/suggest without editing), version history, live table of contents, Ctrl/Cmd+S save, and export to Word, PDF, TXT or Markdown.

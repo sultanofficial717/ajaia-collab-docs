@@ -62,3 +62,6 @@
 1. Render → **New → Blueprint** → connect `sultanofficial717/ajaia-collab-docs` (uses `render.yaml`: free web service + free Postgres, `DATABASE_URL` injected, `SESSION_SECRET` generated).
 2. Wait for `/api/health` to pass, open the URL, sign in as `talha@ajaia.demo` / `demo-password`, and run the review flow in the README.
 3. Paste the live URL at the top of this file and into the submission folder, then record the walkthrough using `docs/WALKTHROUGH_SCRIPT.md`.
+
+
+Collaboration extras: live presence indicators, comments with quotes and resolve, suggestion mode (propose a replacement for selected text; editors accept/reject), commenter role (comment/suggest without editing), version history, live table of contents, Ctrl/Cmd+S save, and export to Word, PDF, TXT or Markdown.
