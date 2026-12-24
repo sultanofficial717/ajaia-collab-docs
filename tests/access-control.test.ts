@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../server/src/app.js';
 import { FileStore } from '../server/src/store.js';
 import { markdownToDoc, docToMarkdown, htmlToDoc } from '../server/src/content.js';
+import { docToDocx, docToPdf, docToPlainText } from '../server/src/exporters.js';
 
 /**
  * The behaviour this assignment lives or dies on: who can see and change a
@@ -196,5 +197,33 @@ describe('content conversion', () => {
     expect(json).toContain('"heading"');
     expect(json).toContain('"bold"');
     expect(json).toContain('"bulletList"');
+  });
+});
+
+
+describe('export formats', () => {
+  const doc = markdownToDoc('# Heading\n\nSome **bold** text.\n\n- alpha\n- beta');
+
+  it('exports plain text', () => {
+    const txt = docToPlainText('My Doc', doc);
+    expect(txt).toContain('My Doc');
+    expect(txt).toContain('Some bold text.');
+    expect(txt).toContain('• alpha');
+  });
+
+  it('exports a valid PDF', () => {
+    const pdf = docToPdf('My Doc', doc);
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(pdf.toString('latin1')).toContain('%%EOF');
+    expect(pdf.toString('latin1')).toContain('(My Doc)');
+  });
+
+  it('exports a docx zip with editable document.xml', () => {
+    const docx = docToDocx('My Doc', doc);
+    expect(docx.subarray(0, 2).toString()).toBe('PK');
+    const raw = docx.toString('utf8');
+    expect(raw).toContain('word/document.xml');
+    expect(raw).toContain('Heading');
+    expect(raw).toContain('<w:b/>');
   });
 });
