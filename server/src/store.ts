@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import pg from 'pg';
-import type { DocumentRecord, Share, User, Version } from './types.js';
+import type { CommentRecord, DocumentRecord, Share, SuggestionRecord, User, Version } from './types.js';
 
 /**
  * Persistence boundary for the whole application.
@@ -35,6 +35,13 @@ export interface Store {
   getVersion(documentId: string, versionId: string): Promise<Version | null>;
   pruneVersions(documentId: string, keep: number): Promise<void>;
   countUsers(): Promise<number>;
+  listComments(documentId: string): Promise<CommentRecord[]>;
+  addComment(comment: CommentRecord): Promise<void>;
+  updateComment(comment: CommentRecord): Promise<void>;
+  deleteComment(documentId: string, commentId: string): Promise<void>;
+  listSuggestions(documentId: string): Promise<SuggestionRecord[]>;
+  addSuggestion(suggestion: SuggestionRecord): Promise<void>;
+  updateSuggestion(suggestion: SuggestionRecord): Promise<void>;
 }
 
 /* ------------------------------- File store ------------------------------ */
@@ -44,9 +51,11 @@ interface FileState {
   documents: DocumentRecord[];
   shares: Share[];
   versions: Version[];
+  comments: CommentRecord[];
+  suggestions: SuggestionRecord[];
 }
 
-const emptyState = (): FileState => ({ users: [], documents: [], shares: [], versions: [] });
+const emptyState = (): FileState => ({ users: [], documents: [], shares: [], versions: [], comments: [], suggestions: [] });
 
 export class FileStore implements Store {
   private state: FileState = emptyState();
@@ -156,6 +165,30 @@ export class FileStore implements Store {
   async countUsers() {
     return this.state.users.length;
   }
+  async listComments(documentId: string) {
+    return this.state.comments.filter((c) => c.documentId === documentId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+  async addComment(comment: CommentRecord) { this.state.comments.push(comment); await this.persist(); }
+  async updateComment(comment: CommentRecord) {
+    const i = this.state.comments.findIndex((c) => c.id === comment.id);
+    if (i >= 0) this.state.comments[i] = comment;
+    await this.persist();
+  }
+  async deleteComment(documentId: string, commentId: string) {
+    this.state.comments = this.state.comments.filter((c) => !(c.documentId === documentId && c.id === commentId));
+    await this.persist();
+  }
+  async listSuggestions(documentId: string) {
+    return this.state.suggestions.filter((x) => x.documentId === documentId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+  async addSuggestion(suggestion: SuggestionRecord) { this.state.suggestions.push(suggestion); await this.persist(); }
+  async updateSuggestion(suggestion: SuggestionRecord) {
+    const i = this.state.suggestions.findIndex((x) => x.id === suggestion.id);
+    if (i >= 0) this.state.suggestions[i] = suggestion;
+    await this.persist();
+  }
 }
 
 /* ----------------------------- Postgres store ---------------------------- */
@@ -180,7 +213,7 @@ CREATE TABLE IF NOT EXISTS documents (
 CREATE TABLE IF NOT EXISTS shares (
   document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  role TEXT NOT NULL CHECK (role IN ('editor','viewer')),
+  role TEXT NOT NULL CHECK (role IN ('editor','commenter','viewer')),
   created_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (document_id, user_id)
 );
@@ -195,6 +228,27 @@ CREATE TABLE IF NOT EXISTS versions (
 CREATE INDEX IF NOT EXISTS idx_documents_owner ON documents(owner_id);
 CREATE INDEX IF NOT EXISTS idx_shares_user ON shares(user_id);
 CREATE INDEX IF NOT EXISTS idx_versions_document ON versions(document_id, created_at DESC);
+ALTER TABLE shares DROP CONSTRAINT IF EXISTS shares_role_check;
+CREATE TABLE IF NOT EXISTS comments (
+  id TEXT PRIMARY KEY,
+  document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  quote TEXT NOT NULL DEFAULT '',
+  resolved BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE IF NOT EXISTS suggestions (
+  id TEXT PRIMARY KEY,
+  document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  quote TEXT NOT NULL,
+  replacement TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','accepted','rejected')),
+  created_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_comments_document ON comments(document_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_suggestions_document ON suggestions(document_id, created_at DESC);
 `;
 
 type Row = Record<string, unknown>;
@@ -211,6 +265,15 @@ const rowToDoc = (r: Row): DocumentRecord => ({
 const rowToShare = (r: Row): Share => ({
   documentId: String(r.document_id), userId: String(r.user_id),
   role: r.role as Share['role'], createdAt: iso(r.created_at),
+});
+const rowToComment = (r: Row): CommentRecord => ({
+  id: String(r.id), documentId: String(r.document_id), authorId: String(r.author_id),
+  body: String(r.body), quote: String(r.quote ?? ''), resolved: Boolean(r.resolved), createdAt: iso(r.created_at),
+});
+const rowToSuggestion = (r: Row): SuggestionRecord => ({
+  id: String(r.id), documentId: String(r.document_id), authorId: String(r.author_id),
+  quote: String(r.quote), replacement: String(r.replacement),
+  status: r.status as SuggestionRecord['status'], createdAt: iso(r.created_at),
 });
 const rowToVersion = (r: Row): Version => ({
   id: String(r.id), documentId: String(r.document_id), title: String(r.title),
@@ -328,6 +391,33 @@ export class PostgresStore implements Store {
   async countUsers() {
     const { rows } = await this.pool.query('SELECT COUNT(*)::int AS n FROM users');
     return Number((rows[0] as Row).n);
+  }
+  listComments(documentId: string) {
+    return this.many('SELECT * FROM comments WHERE document_id=$1 ORDER BY created_at', [documentId], rowToComment);
+  }
+  async addComment(c: CommentRecord) {
+    await this.pool.query(
+      'INSERT INTO comments (id,document_id,author_id,body,quote,resolved,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      [c.id, c.documentId, c.authorId, c.body, c.quote, c.resolved, c.createdAt],
+    );
+  }
+  async updateComment(c: CommentRecord) {
+    await this.pool.query('UPDATE comments SET body=$2, resolved=$3 WHERE id=$1', [c.id, c.body, c.resolved]);
+  }
+  async deleteComment(documentId: string, commentId: string) {
+    await this.pool.query('DELETE FROM comments WHERE document_id=$1 AND id=$2', [documentId, commentId]);
+  }
+  listSuggestions(documentId: string) {
+    return this.many('SELECT * FROM suggestions WHERE document_id=$1 ORDER BY created_at DESC', [documentId], rowToSuggestion);
+  }
+  async addSuggestion(x: SuggestionRecord) {
+    await this.pool.query(
+      'INSERT INTO suggestions (id,document_id,author_id,quote,replacement,status,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+      [x.id, x.documentId, x.authorId, x.quote, x.replacement, x.status, x.createdAt],
+    );
+  }
+  async updateSuggestion(x: SuggestionRecord) {
+    await this.pool.query('UPDATE suggestions SET status=$2 WHERE id=$1', [x.id, x.status]);
   }
 }
 

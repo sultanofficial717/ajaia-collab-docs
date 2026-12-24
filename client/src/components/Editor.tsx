@@ -6,9 +6,9 @@ import Link from '@tiptap/extension-link';
 import Placeholder from '@tiptap/extension-placeholder';
 import {
   ArrowLeft, Bold, Check, ChevronDown, Download, Eye, History, Italic, Link2, List,
-  ListOrdered, Loader2, Redo2, Share2, TriangleAlert, Underline as UnderlineIcon, Undo2, X,
+  ListOrdered, ListTree, Loader2, MessageSquare, Redo2, Share2, TriangleAlert, Underline as UnderlineIcon, Undo2, X,
 } from 'lucide-react';
-import { api, initials, relativeTime, type FullDocument, type PublicUser, type VersionSummary } from '../lib/api';
+import { api, initials, relativeTime, type DocComment, type DocSuggestion, type FullDocument, type PresenceEntry, type PublicUser, type VersionSummary } from '../lib/api';
 import { ShareDialog } from './ShareDialog';
 
 type SaveState = 'saved' | 'dirty' | 'saving' | 'error';
@@ -27,6 +27,15 @@ export function EditorPage({ documentId, user, onBack, notify }: Props) {
   const [saveState, setSaveState] = useState<SaveState>('saved');
   const [shareOpen, setShareOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [tocOpen, setTocOpen] = useState(false);
+  const [headings, setHeadings] = useState<Array<{ level: number; text: string; pos: number }>>([]);
+  const [presence, setPresence] = useState<PresenceEntry[]>([]);
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const [comments, setComments] = useState<DocComment[]>([]);
+  const [suggestions, setSuggestions] = useState<DocSuggestion[]>([]);
+  const [commentBody, setCommentBody] = useState('');
+  const [suggestionText, setSuggestionText] = useState('');
   const [versions, setVersions] = useState<VersionSummary[]>([]);
   const [remoteNotice, setRemoteNotice] = useState('');
   const dirtyRef = useRef(false);
@@ -37,7 +46,8 @@ export function EditorPage({ documentId, user, onBack, notify }: Props) {
   docRef.current = doc;
   titleRef.current = title;
 
-  const readOnly = doc?.role === 'viewer';
+  const readOnly = doc?.role === 'viewer' || doc?.role === 'commenter';
+  const canComment = Boolean(doc && doc.role !== 'viewer');
 
   const editor = useEditor({
     extensions: [
@@ -48,7 +58,8 @@ export function EditorPage({ documentId, user, onBack, notify }: Props) {
     ],
     content: undefined,
     editable: false,
-    onUpdate: () => {
+    onUpdate: ({ editor: ed }) => {
+      refreshHeadings(ed);
       if (suppressRef.current) return;
       dirtyRef.current = true;
       setSaveState('dirty');
@@ -58,7 +69,7 @@ export function EditorPage({ documentId, user, onBack, notify }: Props) {
 
   const save = useCallback(async () => {
     const current = docRef.current;
-    if (!current || !editor || current.role === 'viewer') return;
+    if (!current || !editor || current.role === 'viewer' || current.role === 'commenter') return;
     const cleanTitle = titleRef.current.trim();
     if (!cleanTitle) { setSaveState('error'); return; }
     setSaveState('saving');
@@ -77,6 +88,29 @@ export function EditorPage({ documentId, user, onBack, notify }: Props) {
     window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => { void save(); }, 900);
   }, [save]);
+
+  const refreshHeadings = useCallback((ed: TipTapEditor) => {
+    const found: Array<{ level: number; text: string; pos: number }> = [];
+    ed.state.doc.descendants((node, pos) => {
+      if (node.type.name === 'heading') {
+        found.push({ level: Number(node.attrs.level ?? 1), text: node.textContent || 'Untitled heading', pos });
+      }
+    });
+    setHeadings(found);
+  }, []);
+
+  const insertTableOfContents = useCallback(() => {
+    if (!editor || !headings.length) return;
+    const items = headings.map((h) => ({
+      type: 'listItem',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: `${'  '.repeat(h.level - 1)}${h.text}` }] }],
+    }));
+    editor.chain().focus().insertContentAt(0, [
+      { type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'Table of contents' }] },
+      { type: 'bulletList', content: items },
+      { type: 'paragraph' },
+    ]).run();
+  }, [editor, headings]);
 
   // Initial load.
   useEffect(() => {
@@ -97,12 +131,13 @@ export function EditorPage({ documentId, user, onBack, notify }: Props) {
     if (doc && editor && loadedIdRef.current !== doc.id) {
       loadedIdRef.current = doc.id;
       editor.commands.setContent(doc.content as never, false);
-      editor.setEditable(doc.role !== 'viewer');
+      refreshHeadings(editor);
+      editor.setEditable(doc.role === 'owner' || doc.role === 'editor');
       suppressRef.current = false;
       dirtyRef.current = false;
       setSaveState('saved');
     }
-  }, [doc, editor]);
+  }, [doc, editor, refreshHeadings]);
 
   // Warn before leaving with unsaved changes; flush on unmount.
   useEffect(() => {
@@ -155,6 +190,45 @@ export function EditorPage({ documentId, user, onBack, notify }: Props) {
     }, 15000);
     return () => window.clearInterval(interval);
   }, [editor]);
+
+  // Real-time presence: heartbeat every 5s, others show as live avatars.
+  useEffect(() => {
+    if (!doc) return;
+    let cancelled = false;
+    const beat = async () => {
+      try {
+        const { presence: active } = await api.presence(doc.id, dirtyRef.current);
+        if (!cancelled) setPresence(active);
+      } catch { /* presence is best-effort */ }
+    };
+    void beat();
+    const interval = window.setInterval(() => { if (!document.hidden) void beat(); }, 5000);
+    return () => { cancelled = true; window.clearInterval(interval); };
+  }, [doc?.id]);
+
+  const loadComments = useCallback(async () => {
+    if (!docRef.current) return;
+    try {
+      const [{ comments: c }, { suggestions: x }] = await Promise.all([
+        api.comments(docRef.current.id), api.suggestions(docRef.current.id),
+      ]);
+      setComments(c);
+      setSuggestions(x);
+    } catch { /* panel is best-effort */ }
+  }, []);
+
+  useEffect(() => {
+    if (!commentsOpen) return;
+    void loadComments();
+    const interval = window.setInterval(() => { if (!document.hidden) void loadComments(); }, 10000);
+    return () => window.clearInterval(interval);
+  }, [commentsOpen, loadComments]);
+
+  const selectedText = (): string => {
+    if (!editor) return '';
+    const { from, to } = editor.state.selection;
+    return editor.state.doc.textBetween(from, to, ' ').trim().slice(0, 500);
+  };
 
   useEffect(() => {
     if (!historyOpen || !doc) return;
@@ -217,9 +291,32 @@ export function EditorPage({ documentId, user, onBack, notify }: Props) {
           {people.length > 4 && <span className="avatar more">+{people.length - 4}</span>}
         </div>
 
-        <span className={`role-chip ${doc.role}`}>{doc.role === 'owner' ? 'Owner' : doc.role === 'editor' ? 'Can edit' : 'View only'}</span>
+        <span className={`role-chip ${doc.role}`}>{doc.role === 'owner' ? 'Owner' : doc.role === 'editor' ? 'Can edit' : doc.role === 'commenter' ? 'Can comment' : 'View only'}</span>
+        {presence.filter((p) => !p.you).length > 0 && (
+          <span className="presence-live" title={presence.filter((p) => !p.you).map((p) => `${p.user.name} (${p.role}${p.editing ? ', editing' : ''})`).join(', ')}>
+            <span className="presence-dot" />
+            {presence.filter((p) => !p.you).map((p) => p.user.name.split(' ')[0]).join(', ')}
+            {presence.some((p) => !p.you && p.editing) ? ' editing now' : ' here now'}
+          </span>
+        )}
+        <button className="btn ghost" onClick={() => setCommentsOpen((v) => !v)}>
+          <MessageSquare size={16} /> Comments{suggestions.some((x) => x.status === 'pending') ? ` (${suggestions.filter((x) => x.status === 'pending').length})` : ''}
+        </button>
+        <button className="btn ghost" onClick={() => setTocOpen((v) => !v)}><ListTree size={16} /> Contents</button>
         <button className="btn ghost" onClick={() => setHistoryOpen((v) => !v)}><History size={16} /> History</button>
-        <a className="btn ghost" href={`/api/documents/${doc.id}/export.md`}><Download size={16} /> Export</a>
+        <div className="export-menu-wrap">
+          <button className="btn ghost" onClick={() => setExportOpen((v) => !v)} aria-haspopup="menu" aria-expanded={exportOpen}>
+            <Download size={16} /> Export
+          </button>
+          {exportOpen && (
+            <div className="export-menu" role="menu">
+              <a role="menuitem" href={`/api/documents/${doc.id}/export.docx`} onClick={() => setExportOpen(false)}>Word (.docx)</a>
+              <a role="menuitem" href={`/api/documents/${doc.id}/export.pdf`} onClick={() => setExportOpen(false)}>PDF (.pdf)</a>
+              <a role="menuitem" href={`/api/documents/${doc.id}/export.txt`} onClick={() => setExportOpen(false)}>Plain text (.txt)</a>
+              <a role="menuitem" href={`/api/documents/${doc.id}/export.md`} onClick={() => setExportOpen(false)}>Markdown (.md)</a>
+            </div>
+          )}
+        </div>
         <button className="btn primary" onClick={() => setShareOpen(true)}><Share2 size={16} /> Share</button>
       </header>
 
@@ -238,6 +335,133 @@ export function EditorPage({ documentId, user, onBack, notify }: Props) {
         </div>
         <p className="editor-meta">{words} words · Created {new Date(doc.createdAt).toLocaleDateString()} · Owner {doc.owner?.name}</p>
       </main>
+
+      {commentsOpen && (
+        <aside className="history-panel comments-panel" aria-label="Comments and suggestions">
+          <div className="panel-head">
+            <h3>Comments &amp; suggestions</h3>
+            <button className="icon-btn small" onClick={() => setCommentsOpen(false)} aria-label="Close comments"><X size={16} /></button>
+          </div>
+
+          {canComment ? (
+            <div className="comment-form">
+              <textarea
+                value={commentBody}
+                onChange={(e) => setCommentBody(e.target.value)}
+                placeholder="Add a comment (selected text is attached as a quote)…"
+                aria-label="Comment text"
+                rows={3}
+              />
+              <button
+                className="btn primary small"
+                disabled={!commentBody.trim()}
+                onClick={async () => {
+                  try {
+                    await api.addComment(doc.id, commentBody.trim(), selectedText());
+                    setCommentBody('');
+                    void loadComments();
+                  } catch (err) { notify(err instanceof Error ? err.message : 'Comment failed.', 'error'); }
+                }}
+              >Comment</button>
+              <textarea
+                value={suggestionText}
+                onChange={(e) => setSuggestionText(e.target.value)}
+                placeholder="Suggest replacement for the selected text…"
+                aria-label="Suggested replacement"
+                rows={2}
+              />
+              <button
+                className="btn ghost small"
+                disabled={!suggestionText.trim()}
+                onClick={async () => {
+                  const quote = selectedText();
+                  if (!quote) { notify('Select the text you want to change first.', 'error'); return; }
+                  try {
+                    await api.addSuggestion(doc.id, quote, suggestionText.trim());
+                    setSuggestionText('');
+                    notify('Suggestion sent for review.');
+                    void loadComments();
+                  } catch (err) { notify(err instanceof Error ? err.message : 'Suggestion failed.', 'error'); }
+                }}
+              >Suggest edit</button>
+            </div>
+          ) : (
+            <p className="panel-note">You have view-only access. Ask the owner for commenter access to join the discussion.</p>
+          )}
+
+          {suggestions.filter((x) => x.status === 'pending').map((x) => (
+            <div key={x.id} className="version-row suggestion-row">
+              <div>
+                <strong>{x.author?.name ?? 'Someone'} suggests</strong>
+                <span>{relativeTime(x.createdAt)}</span>
+                <p><s>{x.quote}</s> → {x.replacement}</p>
+              </div>
+              {!readOnly && (
+                <span className="suggestion-actions">
+                  <button className="btn ghost small" onClick={async () => {
+                    try { await api.actOnSuggestion(doc.id, x.id, 'accept'); notify('Suggestion accepted.'); window.location.reload(); }
+                    catch (err) { notify(err instanceof Error ? err.message : 'Accept failed.', 'error'); }
+                  }}>Accept</button>
+                  <button className="btn ghost small" onClick={async () => {
+                    try { await api.actOnSuggestion(doc.id, x.id, 'reject'); void loadComments(); }
+                    catch (err) { notify(err instanceof Error ? err.message : 'Reject failed.', 'error'); }
+                  }}>Reject</button>
+                </span>
+              )}
+            </div>
+          ))}
+
+          {comments.length === 0 && <p className="empty-note">No comments yet.</p>}
+          {comments.map((c) => (
+            <div key={c.id} className={`version-row ${c.resolved ? 'resolved' : ''}`}>
+              <div>
+                <strong>{c.author?.name ?? 'Someone'}</strong>
+                <span>{relativeTime(c.createdAt)}{c.resolved ? ' · resolved' : ''}</span>
+                {c.quote && <p className="comment-quote">“{c.quote}”</p>}
+                <p>{c.body}</p>
+              </div>
+              {canComment && (
+                <button className="btn ghost small" onClick={async () => {
+                  try { await api.resolveComment(doc.id, c.id, !c.resolved); void loadComments(); }
+                  catch (err) { notify(err instanceof Error ? err.message : 'Update failed.', 'error'); }
+                }}>{c.resolved ? 'Reopen' : 'Resolve'}</button>
+              )}
+            </div>
+          ))}
+        </aside>
+      )}
+
+      {tocOpen && (
+        <aside className="history-panel toc-panel" aria-label="Table of contents">
+          <div className="panel-head">
+            <h3>Table of contents</h3>
+            <button className="icon-btn small" onClick={() => setTocOpen(false)} aria-label="Close contents"><X size={16} /></button>
+          </div>
+          <p className="panel-note">Updates live as you write headings. Click an entry to jump to it.</p>
+          {headings.length === 0 ? (
+            <p className="empty-note">No headings yet. Add a Heading 1–3 and it will appear here instantly.</p>
+          ) : (
+            <>
+              <nav className="toc-list">
+                {headings.map((h, i) => (
+                  <button
+                    key={`${h.pos}-${i}`}
+                    className={`toc-item level-${h.level}`}
+                    onClick={() => {
+                      editor.chain().focus().setTextSelection(h.pos + 1).scrollIntoView().run();
+                    }}
+                  >{h.text}</button>
+                ))}
+              </nav>
+              {!readOnly && (
+                <button className="btn ghost toc-insert" onClick={insertTableOfContents}>
+                  <ListTree size={15} /> Insert contents at top
+                </button>
+              )}
+            </>
+          )}
+        </aside>
+      )}
 
       {historyOpen && (
         <aside className="history-panel" aria-label="Version history">

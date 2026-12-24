@@ -299,7 +299,7 @@ function Dashboard({ user, onSignedOut, notify }: { user: PublicUser; onSignedOu
                 <div className="doc-card-top">
                   <span className="doc-icon"><FileText size={18} /></span>
                   <span className={`role-chip ${doc.role}`}>
-                    {doc.role === 'owner' ? 'Owned by you' : doc.role === 'editor' ? 'Shared · can edit' : 'Shared · view only'}
+                    {doc.role === 'owner' ? 'Owned by you' : doc.role === 'editor' ? 'Shared · can edit' : doc.role === 'commenter' ? 'Shared · can comment' : 'Shared · view only'}
                   </span>
                   {doc.role === 'owner' && (
                     <button

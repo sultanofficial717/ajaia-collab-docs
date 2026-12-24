@@ -1,5 +1,5 @@
 export interface PublicUser { id: string; name: string; email: string }
-export type Role = 'owner' | 'editor' | 'viewer';
+export type Role = 'owner' | 'editor' | 'commenter' | 'viewer';
 
 export interface DocumentSummary {
   id: string;
@@ -13,7 +13,17 @@ export interface DocumentSummary {
   updatedAt: string;
 }
 
-export interface Collaborator { user: PublicUser; role: 'editor' | 'viewer'; sharedAt: string }
+export interface Collaborator { user: PublicUser; role: 'editor' | 'commenter' | 'viewer'; sharedAt: string }
+
+export interface PresenceEntry { user: PublicUser; role: Role; editing: boolean; you: boolean }
+export interface DocComment {
+  id: string; documentId: string; authorId: string; body: string; quote: string;
+  resolved: boolean; createdAt: string; author: PublicUser | null;
+}
+export interface DocSuggestion {
+  id: string; documentId: string; authorId: string; quote: string; replacement: string;
+  status: 'pending' | 'accepted' | 'rejected'; createdAt: string; author: PublicUser | null;
+}
 
 export interface FullDocument {
   id: string;
@@ -73,7 +83,7 @@ export const api = {
       method: 'PATCH', body: JSON.stringify(patch),
     }),
   deleteDocument: (id: string) => request(`/api/documents/${id}`, { method: 'DELETE' }),
-  share: (id: string, email: string, role: 'editor' | 'viewer') =>
+  share: (id: string, email: string, role: 'editor' | 'commenter' | 'viewer') =>
     request<{ message: string; owner: PublicUser | null; collaborators: Collaborator[] }>(`/api/documents/${id}/share`, {
       method: 'POST', body: JSON.stringify({ email, role }),
     }),
@@ -85,6 +95,20 @@ export const api = {
     form.append('file', file);
     return request<{ document: { id: string; title: string } }>('/api/documents/import', { method: 'POST', body: form });
   },
+  presence: (id: string, editing: boolean) =>
+    request<{ presence: PresenceEntry[] }>(`/api/documents/${id}/presence`, { method: 'POST', body: JSON.stringify({ editing }) }),
+  comments: (id: string) => request<{ comments: DocComment[] }>(`/api/documents/${id}/comments`),
+  addComment: (id: string, body: string, quote: string) =>
+    request<{ comment: DocComment }>(`/api/documents/${id}/comments`, { method: 'POST', body: JSON.stringify({ body, quote }) }),
+  resolveComment: (id: string, commentId: string, resolved: boolean) =>
+    request<{ comment: DocComment }>(`/api/documents/${id}/comments/${commentId}`, { method: 'PATCH', body: JSON.stringify({ resolved }) }),
+  deleteComment: (id: string, commentId: string) =>
+    request(`/api/documents/${id}/comments/${commentId}`, { method: 'DELETE' }),
+  suggestions: (id: string) => request<{ suggestions: DocSuggestion[] }>(`/api/documents/${id}/suggestions`),
+  addSuggestion: (id: string, quote: string, replacement: string) =>
+    request<{ suggestion: DocSuggestion }>(`/api/documents/${id}/suggestions`, { method: 'POST', body: JSON.stringify({ quote, replacement }) }),
+  actOnSuggestion: (id: string, suggestionId: string, action: 'accept' | 'reject') =>
+    request<{ suggestion: DocSuggestion }>(`/api/documents/${id}/suggestions/${suggestionId}/${action}`, { method: 'POST', body: '{}' }),
   versions: (id: string) => request<{ versions: VersionSummary[] }>(`/api/documents/${id}/versions`),
   restoreVersion: (id: string, versionId: string) =>
     request<{ document: FullDocument }>(`/api/documents/${id}/versions/${versionId}/restore`, { method: 'POST', body: '{}' }),

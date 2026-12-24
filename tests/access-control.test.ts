@@ -149,7 +149,7 @@ describe('document access control', () => {
     expect(saved.status).toBe(200);
     await request(app).delete(`/api/documents/${id}`).set('Cookie', talha);
   });
-  
+
   it('sets security headers', async () => {
     const res = await request(app).get('/api/health');
     expect(res.headers['x-content-type-options']).toBe('nosniff');
@@ -164,6 +164,57 @@ describe('document access control', () => {
       status = res.status;
     }
     expect(status).toBe(429);
+  });
+
+  it('commenter can comment and suggest but not edit; suggestion accept applies', async () => {
+    // Omar is currently revoked from docId in earlier tests; share as commenter.
+    const share = await request(app).post(`/api/documents/${docId}/share`).set('Cookie', talha)
+      .send({ email: 'omar@ajaia.demo', role: 'commenter' });
+    expect([200, 201]).toContain(share.status);
+
+    const edit = await request(app).patch(`/api/documents/${docId}`).set('Cookie', omar).send({ title: 'Nope' });
+    expect(edit.status).toBe(403);
+
+    const comment = await request(app).post(`/api/documents/${docId}/comments`).set('Cookie', omar)
+      .send({ body: 'Nice brief', quote: 'launch' });
+    expect(comment.status).toBe(201);
+
+    const list = await request(app).get(`/api/documents/${docId}/comments`).set('Cookie', talha);
+    expect(list.body.comments.some((c: { body: string }) => c.body === 'Nice brief')).toBe(true);
+
+    const resolved = await request(app)
+      .patch(`/api/documents/${docId}/comments/${comment.body.comment.id}`).set('Cookie', talha)
+      .send({ resolved: true });
+    expect(resolved.status).toBe(200);
+    expect(resolved.body.comment.resolved).toBe(true);
+
+    const opened = await request(app).get(`/api/documents/${docId}`).set('Cookie', talha);
+    const texts: string[] = [];
+    const collect = (n: { type: string; text?: string; content?: unknown[] }) => {
+      if (n.type === 'text' && n.text) texts.push(n.text);
+      (n.content ?? []).forEach((c) => collect(c as never));
+    };
+    collect(opened.body.document.content);
+    const quote = texts.find((t) => t.trim().length > 3)!.trim().split(/\s+/)[0];
+    const suggestion = await request(app).post(`/api/documents/${docId}/suggestions`).set('Cookie', omar)
+      .send({ quote, replacement: 'release' });
+    expect(suggestion.status).toBe(201);
+
+    const accept = await request(app)
+      .post(`/api/documents/${docId}/suggestions/${suggestion.body.suggestion.id}/accept`)
+      .set('Cookie', talha).send({});
+    expect(accept.status).toBe(200);
+    const after = await request(app).get(`/api/documents/${docId}`).set('Cookie', talha);
+    expect(JSON.stringify(after.body.document.content)).toContain('release');
+  });
+
+  it('presence heartbeat shows collaborators in the document', async () => {
+    await request(app).post(`/api/documents/${docId}/presence`).set('Cookie', talha).send({ editing: true });
+    const res = await request(app).post(`/api/documents/${docId}/presence`).set('Cookie', omar).send({ editing: false });
+    expect(res.status).toBe(200);
+    const names = res.body.presence.map((p: { user: { name: string } }) => p.user.name);
+    expect(names).toContain('Talha Rehman');
+    expect(names).toContain('Omar Farooq');
   });
 
   it('validates titles and registration input', async () => {
@@ -190,7 +241,7 @@ describe('content conversion', () => {
     expect(json).toContain('Name  |  Role');
     expect(json).toContain('Talha  |  Owner');
   });
-  
+
   it('converts mammoth-style HTML (docx) into structured content', () => {
     const doc = htmlToDoc('<h1>Heading</h1><p>Some <strong>bold</strong> text</p><ul><li>one</li><li>two</li></ul>');
     const json = JSON.stringify(doc);
@@ -199,7 +250,6 @@ describe('content conversion', () => {
     expect(json).toContain('"bulletList"');
   });
 });
-
 
 describe('export formats', () => {
   const doc = markdownToDoc('# Heading\n\nSome **bold** text.\n\n- alpha\n- beta');

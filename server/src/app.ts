@@ -10,7 +10,7 @@ import { docToMarkdown, emptyDoc, htmlToDoc, markdownToDoc, plainTextToDoc, prev
 import { seedIfEmpty } from './seed.js';
 import { docToDocx, docToPdf, docToPlainText } from './exporters.js';
 import type { Store } from './store.js';
-import { toPublicUser, type DocNode, type DocumentRecord, type Role, type Share, type User } from './types.js';
+import { toPublicUser, type CommentRecord, type DocNode, type DocumentRecord, type Role, type Share, type SuggestionRecord, type User } from './types.js';
 
 const id = () => crypto.randomUUID();
 const now = () => new Date().toISOString();
@@ -96,7 +96,7 @@ export async function createApp(store: Store): Promise<express.Express> {
 
   /** Loads a document and proves the caller may access it. Every document
    *  route goes through here — the frontend is never trusted for access. */
-  async function loadAccessible(req: AuthedRequest, minimum: 'viewer' | 'editor' | 'owner') {
+  async function loadAccessible(req: AuthedRequest, minimum: 'viewer' | 'commenter' | 'editor' | 'owner') {
     const doc = await store.getDocument(req.params.id);
     if (!doc) throw new HttpError(404, 'Document not found.');
     const role = await roleFor(doc, req.user!.id);
@@ -104,8 +104,13 @@ export async function createApp(store: Store): Promise<express.Express> {
     if (minimum === 'owner' && role !== 'owner') {
       throw new HttpError(403, 'Only the document owner can do that.');
     }
-    if (minimum === 'editor' && role === 'viewer') {
-      throw new HttpError(403, 'You have view-only access to this document.');
+    if (minimum === 'editor' && (role === 'viewer' || role === 'commenter')) {
+      throw new HttpError(403, role === 'commenter'
+        ? 'You can comment and suggest, but not edit directly.'
+        : 'You have view-only access to this document.');
+    }
+    if (minimum === 'commenter' && role === 'viewer') {
+      throw new HttpError(403, 'You have view-only access. Ask the owner for commenter access.');
     }
     return { doc, role };
   }
@@ -277,7 +282,7 @@ export async function createApp(store: Store): Promise<express.Express> {
     const { doc } = await loadAccessible(req, 'owner');
     const body = parseBody(z.object({
       email: z.string().trim().toLowerCase().email('Enter a valid email address.'),
-      role: z.enum(['editor', 'viewer']).optional(),
+      role: z.enum(['editor', 'commenter', 'viewer']).optional(),
     }), req.body);
 
     const role = body.role ?? 'editor';
@@ -350,6 +355,122 @@ export async function createApp(store: Store): Promise<express.Express> {
     };
     await store.createDocument(doc);
     res.status(201).json({ document: { id: doc.id, title: doc.title } });
+  }));
+
+  /* ----------------- presence, comments, suggestions ----------------- */
+
+  // Real-time collaboration indicators: heartbeat presence with a 15s TTL.
+  // In-memory, so on serverless it covers warm instances; the client also
+  // shows last-editor and remote-save notices from polling as a fallback.
+  const presence = new Map<string, Map<string, { user: User; role: Role; editing: boolean; at: number }>>();
+  app.post('/api/documents/:id/presence', auth, wrap(async (req, res) => {
+    const { doc, role } = await loadAccessible(req, 'viewer');
+    const editing = Boolean((req.body as { editing?: unknown })?.editing);
+    const room = presence.get(doc.id) ?? new Map();
+    room.set(req.user!.id, { user: req.user!, role, editing, at: Date.now() });
+    presence.set(doc.id, room);
+    const active = [...room.values()]
+      .filter((p) => Date.now() - p.at < 15_000)
+      .map((p) => ({ user: toPublicUser(p.user), role: p.role, editing: p.editing, you: p.user.id === req.user!.id }));
+    res.json({ presence: active });
+  }));
+
+  const commentView = async (c: CommentRecord) => ({
+    ...c,
+    author: await store.getUserById(c.authorId).then((u) => (u ? toPublicUser(u) : null)),
+  });
+  const suggestionView = async (x: SuggestionRecord) => ({
+    ...x,
+    author: await store.getUserById(x.authorId).then((u) => (u ? toPublicUser(u) : null)),
+  });
+
+  app.get('/api/documents/:id/comments', auth, wrap(async (req, res) => {
+    const { doc } = await loadAccessible(req, 'viewer');
+    res.json({ comments: await Promise.all((await store.listComments(doc.id)).map(commentView)) });
+  }));
+
+  app.post('/api/documents/:id/comments', auth, wrap(async (req, res) => {
+    const { doc } = await loadAccessible(req, 'commenter');
+    const body = parseBody(z.object({
+      body: z.string().trim().min(1, 'Write a comment first.').max(2000),
+      quote: z.string().trim().max(500).optional(),
+    }), req.body);
+    const comment: CommentRecord = {
+      id: id(), documentId: doc.id, authorId: req.user!.id,
+      body: body.body, quote: body.quote ?? '', resolved: false, createdAt: now(),
+    };
+    await store.addComment(comment);
+    res.status(201).json({ comment: await commentView(comment) });
+  }));
+
+  app.patch('/api/documents/:id/comments/:commentId', auth, wrap(async (req, res) => {
+    const { doc, role } = await loadAccessible(req, 'commenter');
+    const comment = (await store.listComments(doc.id)).find((c) => c.id === req.params.commentId);
+    if (!comment) throw new HttpError(404, 'Comment not found.');
+    if (comment.authorId !== req.user!.id && role !== 'owner' && role !== 'editor') {
+      throw new HttpError(403, 'Only the comment author or an editor can resolve this.');
+    }
+    const body = parseBody(z.object({ resolved: z.boolean() }), req.body);
+    const updated = { ...comment, resolved: body.resolved };
+    await store.updateComment(updated);
+    res.json({ comment: await commentView(updated) });
+  }));
+
+  app.delete('/api/documents/:id/comments/:commentId', auth, wrap(async (req, res) => {
+    const { doc, role } = await loadAccessible(req, 'commenter');
+    const comment = (await store.listComments(doc.id)).find((c) => c.id === req.params.commentId);
+    if (!comment) throw new HttpError(404, 'Comment not found.');
+    if (comment.authorId !== req.user!.id && role !== 'owner') {
+      throw new HttpError(403, 'Only the comment author or the owner can delete this.');
+    }
+    await store.deleteComment(doc.id, comment.id);
+    res.json({ ok: true });
+  }));
+
+  app.get('/api/documents/:id/suggestions', auth, wrap(async (req, res) => {
+    const { doc } = await loadAccessible(req, 'viewer');
+    res.json({ suggestions: await Promise.all((await store.listSuggestions(doc.id)).map(suggestionView)) });
+  }));
+
+  app.post('/api/documents/:id/suggestions', auth, wrap(async (req, res) => {
+    const { doc } = await loadAccessible(req, 'commenter');
+    const body = parseBody(z.object({
+      quote: z.string().trim().min(1, 'Select the text you want to change.').max(1000),
+      replacement: z.string().max(2000),
+    }), req.body);
+    const suggestion: SuggestionRecord = {
+      id: id(), documentId: doc.id, authorId: req.user!.id,
+      quote: body.quote, replacement: body.replacement, status: 'pending', createdAt: now(),
+    };
+    await store.addSuggestion(suggestion);
+    res.status(201).json({ suggestion: await suggestionView(suggestion) });
+  }));
+
+  function replaceFirstText(node: DocNode, quote: string, replacement: string): boolean {
+    if (node.type === 'text' && node.text?.includes(quote)) {
+      node.text = node.text.replace(quote, replacement);
+      return true;
+    }
+    return (node.content ?? []).some((child) => replaceFirstText(child, quote, replacement));
+  }
+
+  app.post('/api/documents/:id/suggestions/:suggestionId/:action', auth, wrap(async (req, res) => {
+    const { doc } = await loadAccessible(req, 'editor');
+    const action = req.params.action;
+    if (action !== 'accept' && action !== 'reject') throw new HttpError(400, 'Action must be accept or reject.');
+    const suggestion = (await store.listSuggestions(doc.id)).find((x) => x.id === req.params.suggestionId);
+    if (!suggestion) throw new HttpError(404, 'Suggestion not found.');
+    if (suggestion.status !== 'pending') throw new HttpError(409, `This suggestion was already ${suggestion.status}.`);
+    if (action === 'accept') {
+      const content = JSON.parse(JSON.stringify(doc.content)) as DocNode;
+      if (!replaceFirstText(content, suggestion.quote, suggestion.replacement)) {
+        throw new HttpError(409, 'The suggested text is no longer in the document, so it cannot be applied.');
+      }
+      await store.updateDocument({ ...doc, content, updatedAt: now(), lastEditedBy: req.user!.id });
+    }
+    const updated = { ...suggestion, status: action === 'accept' ? 'accepted' as const : 'rejected' as const };
+    await store.updateSuggestion(updated);
+    res.json({ suggestion: await suggestionView(updated) });
   }));
 
   /* ------------------------- versions & export ------------------------- */

@@ -12,7 +12,7 @@ interface Props {
 
 export function ShareDialog({ doc, user, onClose, notify, onChange }: Props) {
   const [email, setEmail] = useState('');
-  const [role, setRole] = useState<'editor' | 'viewer'>('editor');
+  const [role, setRole] = useState<'editor' | 'commenter' | 'viewer'>('editor');
   const [busy, setBusy] = useState(false);
   const [suggestions, setSuggestions] = useState<PublicUser[]>([]);
   const isOwner = doc.role === 'owner';
@@ -88,8 +88,9 @@ export function ShareDialog({ doc, user, onClose, notify, onChange }: Props) {
                   </ul>
                 )}
               </div>
-              <select value={role} onChange={(e) => setRole(e.target.value as 'editor' | 'viewer')} aria-label="Access level">
+              <select value={role} onChange={(e) => setRole(e.target.value as 'editor' | 'commenter' | 'viewer')} aria-label="Access level">
                 <option value="editor">Can edit</option>
+                <option value="commenter">Can comment</option>
                 <option value="viewer">Can view</option>
               </select>
               <button className="btn primary" onClick={() => void share()} disabled={busy || !email.trim()}>
@@ -115,7 +116,7 @@ export function ShareDialog({ doc, user, onClose, notify, onChange }: Props) {
             <li key={c.user.id}>
               <span className="avatar">{initials(c.user.name)}</span>
               <span className="person"><strong>{c.user.name}{c.user.id === user.id ? ' (you)' : ''}</strong><small>{c.user.email}</small></span>
-              <span className={`role-chip ${c.role}`}>{c.role === 'editor' ? 'Can edit' : 'Can view'}</span>
+              <span className={`role-chip ${c.role}`}>{c.role === 'editor' ? 'Can edit' : c.role === 'commenter' ? 'Can comment' : 'Can view'}</span>
               {isOwner && (
                 <button className="icon-btn danger" onClick={() => void revoke(c)} aria-label={`Remove ${c.user.name}`}>
                   <Trash2 size={16} />

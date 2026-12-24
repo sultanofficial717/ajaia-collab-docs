@@ -1,5 +1,5 @@
-export type Role = 'owner' | 'editor' | 'viewer';
-export type ShareRole = 'editor' | 'viewer';
+export type Role = 'owner' | 'editor' | 'commenter' | 'viewer';
+export type ShareRole = 'editor' | 'commenter' | 'viewer';
 
 /** TipTap / ProseMirror JSON document node. */
 export interface DocNode {
@@ -51,3 +51,23 @@ export interface PublicUser {
 }
 
 export const toPublicUser = (u: User): PublicUser => ({ id: u.id, name: u.name, email: u.email });
+
+export interface CommentRecord {
+  id: string;
+  documentId: string;
+  authorId: string;
+  body: string;
+  quote: string;
+  resolved: boolean;
+  createdAt: string;
+}
+
+export interface SuggestionRecord {
+  id: string;
+  documentId: string;
+  authorId: string;
+  quote: string;
+  replacement: string;
+  status: 'pending' | 'accepted' | 'rejected';
+  createdAt: string;
+}
