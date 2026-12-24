@@ -5,7 +5,7 @@ import express, { type NextFunction, type Response } from 'express';
 import multer from 'multer';
 import mammoth from 'mammoth';
 import { z } from 'zod';
-import { clearSession, hashPassword, issueSession, requireAuth, verifyPassword, type AuthedRequest } from './auth.js';
+import { clearSession, DUMMY_PASSWORD_HASH, hashPassword, issueSession, requireAuth, verifyPassword, type AuthedRequest } from './auth.js';
 import { docToMarkdown, emptyDoc, htmlToDoc, markdownToDoc, plainTextToDoc, previewText, starterDoc } from './content.js';
 import { seedIfEmpty } from './seed.js';
 import type { Store } from './store.js';
@@ -24,10 +24,35 @@ const registerSchema = credentialsSchema.extend({
   name: z.string().trim().min(1, 'Enter your name.').max(80),
 });
 const titleSchema = z.string().trim().min(1, 'Title cannot be empty.').max(120, 'Title must be 120 characters or fewer.');
+const ALLOWED_NODES = new Set(['doc', 'paragraph', 'text', 'heading', 'bulletList', 'orderedList', 'listItem', 'hardBreak', 'blockquote']);
+const ALLOWED_MARKS = new Set(['bold', 'italic', 'underline', 'link', 'strike', 'code']);
+
+function isSafeContent(node: unknown, depth = 0): boolean {
+  if (depth > 12 || typeof node !== 'object' || node === null) return false;
+  const n = node as { type?: unknown; content?: unknown; marks?: unknown; text?: unknown };
+  if (typeof n.type !== 'string' || !ALLOWED_NODES.has(n.type)) return false;
+  if (n.text !== undefined && typeof n.text !== 'string') return false;
+  if (n.marks !== undefined) {
+    if (!Array.isArray(n.marks)) return false;
+    for (const mark of n.marks as Array<{ type?: unknown; attrs?: { href?: unknown } }>) {
+      if (typeof mark?.type !== 'string' || !ALLOWED_MARKS.has(mark.type)) return false;
+      if (mark.type === 'link') {
+        const href = mark.attrs?.href;
+        if (typeof href !== 'string' || !/^(https?:|mailto:)/i.test(href)) return false;
+      }
+    }
+  }
+  if (n.content !== undefined) {
+    if (!Array.isArray(n.content) || n.content.length > 5000) return false;
+    return n.content.every((child) => isSafeContent(child, depth + 1));
+  }
+  return true;
+}
+
 const contentSchema = z.object({
   type: z.literal('doc'),
   content: z.array(z.record(z.unknown())).optional(),
-}).passthrough();
+}).passthrough().refine((doc) => isSafeContent(doc), 'Document content contains unsupported elements.');
 
 class HttpError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -48,6 +73,14 @@ export async function createApp(store: Store): Promise<express.Express> {
 
   const app = express();
   app.disable('x-powered-by');
+  if (process.env.VERCEL) app.set('trust proxy', 1);
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    next();
+  });
   app.use(express.json({ limit: '1mb' }));
 
   const auth = requireAuth(store);
@@ -110,9 +143,29 @@ export async function createApp(store: Store): Promise<express.Express> {
 
   /* -------------------------------- auth ------------------------------- */
 
+  // Brute-force brake for credential endpoints. In-memory, so on serverless
+  // it is per-instance (partial) — a shared store would be the next step.
+  const authAttempts = new Map<string, { count: number; resetAt: number }>();
+  const authRateLimit = (req: AuthedRequest, res: Response, next: NextFunction): void => {
+    const key = `${req.ip ?? 'unknown'}:${String((req.body as { email?: unknown })?.email ?? '').toLowerCase()}`;
+    const nowMs = Date.now();
+    const entry = authAttempts.get(key);
+    if (!entry || entry.resetAt < nowMs) {
+      authAttempts.set(key, { count: 1, resetAt: nowMs + 15 * 60_000 });
+      next();
+      return;
+    }
+    entry.count += 1;
+    if (entry.count > 20) {
+      res.status(429).json({ error: 'Too many attempts. Wait a few minutes and try again.' });
+      return;
+    }
+    next();
+  };
+
   app.get('/api/health', (_req, res) => { res.json({ ok: true }); });
 
-  app.post('/api/auth/register', wrap(async (req, res) => {
+  app.post('/api/auth/register', authRateLimit, wrap(async (req, res) => {
     const body = parseBody(registerSchema, req.body);
     if (await store.getUserByEmail(body.email)) {
       throw new HttpError(409, 'An account with this email already exists. Try signing in.');
@@ -126,10 +179,11 @@ export async function createApp(store: Store): Promise<express.Express> {
     res.status(201).json({ user: toPublicUser(user) });
   }));
 
-  app.post('/api/auth/login', wrap(async (req, res) => {
+  app.post('/api/auth/login', authRateLimit, wrap(async (req, res) => {
     const body = parseBody(credentialsSchema, req.body);
     const user = await store.getUserByEmail(body.email);
-    if (!user || !verifyPassword(body.password, user.passwordHash)) {
+    const passwordOk = verifyPassword(body.password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
+    if (!user || !passwordOk) {
       throw new HttpError(401, 'Email or password is incorrect.');
     }
     issueSession(res, user.id);
