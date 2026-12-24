@@ -126,6 +126,31 @@ describe('document access control', () => {
     expect(bad.body.error).toContain('Supported formats');
   });
 
+  it('rejects unsafe link protocols in document content', async () => {
+    const evil = {
+      type: 'doc',
+      content: [{ type: 'paragraph', content: [{ type: 'text', text: 'click', marks: [{ type: 'link', attrs: { href: 'javascript:alert(1)' } }] }] }],
+    };
+    const res = await request(app).patch(`/api/documents/${docId}`).set('Cookie', talha).send({ content: evil });
+    expect(res.status).toBe(400);
+  });
+
+  it('sets security headers', async () => {
+    const res = await request(app).get('/api/health');
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['x-frame-options']).toBe('DENY');
+  });
+
+  it('rate limits repeated login attempts', async () => {
+    let status = 0;
+    for (let i = 0; i < 25; i += 1) {
+      const res = await request(app).post('/api/auth/login')
+        .send({ email: 'bruteforce@example.com', password: 'wrong-password' });
+      status = res.status;
+    }
+    expect(status).toBe(429);
+  });
+
   it('validates titles and registration input', async () => {
     const empty = await request(app).patch(`/api/documents/${docId}`).set('Cookie', talha).send({ title: '   ' });
     expect(empty.status).toBe(400);
