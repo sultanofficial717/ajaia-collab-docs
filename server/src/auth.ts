@@ -25,12 +25,21 @@ export function verifyPassword(password: string, stored: string): boolean {
  */
 const secret = (): string => {
   const value = process.env.SESSION_SECRET;
-  if (value) return value;
-  if (process.env.NODE_ENV === 'production') {
-    console.warn('[auth] SESSION_SECRET is not set; sessions will not survive restarts securely. Set it in production.');
+  if (value) {
+    if (value.length < 32) console.warn('[auth] SESSION_SECRET is shorter than 32 characters; use a long random value.');
+    return value;
+  }
+  // Fail closed: a known fallback secret in production would let anyone
+  // forge a session cookie for any user id.
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL) {
+    throw new Error('SESSION_SECRET must be set in production.');
   }
   return 'dev-only-session-secret-change-me';
 };
+
+/** Verified against when the account does not exist, so login response
+ *  timing does not reveal whether an email is registered. */
+export const DUMMY_PASSWORD_HASH = `scrypt:${'0'.repeat(32)}:${'0'.repeat(128)}`;
 
 export const SESSION_COOKIE = 'ajaia_session';
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -48,7 +57,12 @@ export function issueSession(res: Response, userId: string): void {
 }
 
 export function clearSession(res: Response): void {
-  res.clearCookie(SESSION_COOKIE, { path: '/' });
+  res.clearCookie(SESSION_COOKIE, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
+    path: '/',
+  });
 }
 
 function readSession(req: Request): string | null {
