@@ -223,7 +223,10 @@ export class PostgresStore implements Store {
   constructor(connectionString: string, pool?: pg.Pool) {
     this.pool = pool ?? new pg.Pool({
       connectionString,
-      ssl: connectionString.includes('localhost') ? undefined : { rejectUnauthorized: false },
+      // Cap per-instance connections: serverless can spin up many instances
+      // against one database. Use the provider's pooled URL in production.
+      max: process.env.VERCEL ? 3 : 10,
+      ssl: /localhost|127\.0\.0\.1/.test(connectionString) ? undefined : { rejectUnauthorized: true },
     });
   }
 
@@ -253,9 +256,10 @@ export class PostgresStore implements Store {
     );
   }
   searchUsers(query: string, excludeId: string) {
+    const escaped = query.replace(/[\\%_]/g, '\\$&');
     return this.many(
-      'SELECT * FROM users WHERE id <> $1 AND (email ILIKE $2 OR name ILIKE $2) ORDER BY name LIMIT 8',
-      [excludeId, `%${query}%`], rowToUser,
+      "SELECT * FROM users WHERE id <> $1 AND (email ILIKE $2 ESCAPE '\\' OR name ILIKE $2 ESCAPE '\\') ORDER BY name LIMIT 8",
+      [excludeId, `%${escaped}%`], rowToUser,
     );
   }
   listDocumentsForUser(userId: string) {
