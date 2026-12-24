@@ -329,6 +329,10 @@ export class PostgresStore implements Store {
 
 export function createStoreFromEnv(): Store {
   if (process.env.DATABASE_URL) return new PostgresStore(process.env.DATABASE_URL);
-  const file = process.env.DATA_FILE ?? path.resolve(process.cwd(), 'data/db.json');
+  // Serverless filesystems are read-only outside /tmp. This fallback keeps a
+  // misconfigured deployment alive for a demo, but data will not persist
+  // across cold starts — set DATABASE_URL (Postgres) in production.
+  const fallback = process.env.VERCEL ? '/tmp/ajaia-db.json' : path.resolve(process.cwd(), 'data/db.json');
+  const file = process.env.DATA_FILE ?? fallback;
   return new FileStore(file);
 }
