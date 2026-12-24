@@ -3,7 +3,7 @@
 **Project:** Ajaia Docs, a lightweight collaborative document editor
 **Candidate:** Talha Rehman
 **Source code:** https://github.com/sultanofficial717/ajaia-collab-docs
-**Live product URL:** _to be added after deployment (see “Deployment” below)_
+**Live product URL:** https://ajaia-collab-docs-three.vercel.app (Vercel + Neon Postgres; demo accounts below)
 **Walkthrough video:** see `WALKTHROUGH_URL.txt` (script in `docs/WALKTHROUGH_SCRIPT.md`)
 
 ## What is included
@@ -42,7 +42,7 @@
 
 ## What is incomplete / intentionally excluded
 
-- **Live deployment URL** — deployment configuration is included and documented; the URL is added once the service is deployed (free-tier hosting was left to the candidate's own account).
+- **Live deployment** — deployed on Vercel with Neon Postgres; API health, demo login, owned/shared document listing and viewer role verified against production on 2026-12-24.
 - No real-time co-editing (polling + explicit conflict warning + version history instead)
 - Sharing requires an existing account (no email invitations)
 - No comments, suggestion mode, public link sharing, or PDF export
