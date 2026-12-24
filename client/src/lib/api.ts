@@ -46,7 +46,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
-  if (!res.ok) throw new ApiError(res.status, data.error ?? `Request failed (${res.status}).`);
+  if (!res.ok) {
+    // A stale/invalid session (e.g. after a redeploy rotated the secret)
+    // must send the user back to sign-in instead of leaving an empty,
+    // apparently signed-in workspace. Auth endpoints handle their own 401s.
+    if (res.status === 401 && !path.startsWith('/api/auth/')) {
+      window.dispatchEvent(new CustomEvent('ajaia:unauthorized'));
+    }
+    throw new ApiError(res.status, data.error ?? `Request failed (${res.status}).`);
+  }
   return data;
 }
 
