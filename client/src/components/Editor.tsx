@@ -117,6 +117,19 @@ export function EditorPage({ documentId, user, onBack, notify }: Props) {
     };
   }, [save]);
 
+  // Ctrl/Cmd+S saves immediately instead of opening the browser dialog.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        window.clearTimeout(timerRef.current);
+        void save();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [save]);
+
   // Lightweight collaboration awareness: poll for remote edits. If the user
   // has no unsaved changes we refresh silently; otherwise we say so instead
   // of overwriting their typing. (True realtime co-editing is out of scope.)
