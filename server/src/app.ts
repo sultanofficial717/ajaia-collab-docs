@@ -24,7 +24,7 @@ const registerSchema = credentialsSchema.extend({
   name: z.string().trim().min(1, 'Enter your name.').max(80),
 });
 const titleSchema = z.string().trim().min(1, 'Title cannot be empty.').max(120, 'Title must be 120 characters or fewer.');
-const ALLOWED_NODES = new Set(['doc', 'paragraph', 'text', 'heading', 'bulletList', 'orderedList', 'listItem', 'hardBreak', 'blockquote']);
+const ALLOWED_NODES = new Set(['doc', 'paragraph', 'text', 'heading', 'bulletList', 'orderedList', 'listItem', 'hardBreak', 'blockquote', 'horizontalRule', 'codeBlock']);
 const ALLOWED_MARKS = new Set(['bold', 'italic', 'underline', 'link', 'strike', 'code']);
 
 function isSafeContent(node: unknown, depth = 0): boolean {
