@@ -135,6 +135,20 @@ describe('document access control', () => {
     expect(res.status).toBe(400);
   });
 
+  it('keeps imported documents editable (horizontal rule round-trip)', async () => {
+    const md = '# Imported\n\nBody text.\n\n---\n\n- one\n- two\n';
+    const imported = await request(app).post('/api/documents/import').set('Cookie', talha)
+      .attach('file', Buffer.from(md), 'editable.md');
+    expect(imported.status).toBe(201);
+    const id = imported.body.document.id;
+    const opened = await request(app).get(`/api/documents/${id}`).set('Cookie', talha);
+    const content = opened.body.document.content;
+    content.content[1].content[0].text = 'Edited after import';
+    const saved = await request(app).patch(`/api/documents/${id}`).set('Cookie', talha).send({ content });
+    expect(saved.status).toBe(200);
+    await request(app).delete(`/api/documents/${id}`).set('Cookie', talha);
+  });
+  
   it('sets security headers', async () => {
     const res = await request(app).get('/api/health');
     expect(res.headers['x-content-type-options']).toBe('nosniff');
@@ -169,6 +183,13 @@ describe('content conversion', () => {
     expect(md).toContain('- alpha');
   });
 
+  it('preserves docx tables as editable rows', () => {
+    const doc = htmlToDoc('<p>Intro</p><table><tr><th>Name</th><th>Role</th></tr><tr><td>Talha</td><td>Owner</td></tr></table>');
+    const json = JSON.stringify(doc);
+    expect(json).toContain('Name  |  Role');
+    expect(json).toContain('Talha  |  Owner');
+  });
+  
   it('converts mammoth-style HTML (docx) into structured content', () => {
     const doc = htmlToDoc('<h1>Heading</h1><p>Some <strong>bold</strong> text</p><ul><li>one</li><li>two</li></ul>');
     const json = JSON.stringify(doc);
