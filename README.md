@@ -86,7 +86,7 @@ docker build -t ajaia-docs .
 docker run -p 4000:4000 -e SESSION_SECRET=<long-random-string> -e DATABASE_URL=<postgres-url> ajaia-docs
 ```
 
-**Vercel note:** the frontend alone could go to Vercel, but the API is a stateful Express service; splitting it into serverless functions was deliberately avoided inside the timebox. Use Render/Railway/Fly/a VM for the whole service, with Postgres from the same provider or Neon/Supabase via `DATABASE_URL`.
+**Vercel:** supported via the included `vercel.json` + `api/index.js` serverless adapter (the Express app runs as one function; the built client is served statically). You must still provide a real database: in the Vercel project, add **Neon Postgres** from the Marketplace (free tier) so `DATABASE_URL` is injected, set `SESSION_SECRET` to a long random value in Environment Variables, then redeploy. Without `DATABASE_URL` the function falls back to an ephemeral `/tmp` file store and data will disappear between cold starts — that mode is only a smoke test, not a submission.
 
 ## Tests and QA
 
