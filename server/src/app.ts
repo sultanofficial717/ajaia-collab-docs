@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { clearSession, DUMMY_PASSWORD_HASH, hashPassword, issueSession, requireAuth, verifyPassword, type AuthedRequest } from './auth.js';
 import { docToMarkdown, emptyDoc, htmlToDoc, markdownToDoc, plainTextToDoc, previewText, starterDoc } from './content.js';
 import { seedIfEmpty } from './seed.js';
+import { docToDocx, docToPdf, docToPlainText } from './exporters.js';
 import type { Store } from './store.js';
 import { toPublicUser, type DocNode, type DocumentRecord, type Role, type Share, type User } from './types.js';
 
@@ -379,12 +380,20 @@ export async function createApp(store: Store): Promise<express.Express> {
     res.json({ document: { ...updated, role: await roleFor(updated, req.user!.id), ...(await collaborators(updated)) } });
   }));
 
-  app.get('/api/documents/:id/export.md', auth, wrap(async (req, res) => {
+  app.get('/api/documents/:id/export.:format', auth, wrap(async (req, res) => {
     const { doc } = await loadAccessible(req, 'viewer');
-    const filename = `${doc.title.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'document'}.md`;
-    res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-    res.send(docToMarkdown(doc.title, doc.content));
+    const base = doc.title.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-').toLowerCase() || 'document';
+    const formats: Record<string, { type: string; body: string | Buffer }> = {
+      md: { type: 'text/markdown; charset=utf-8', body: docToMarkdown(doc.title, doc.content) },
+      txt: { type: 'text/plain; charset=utf-8', body: docToPlainText(doc.title, doc.content) },
+      pdf: { type: 'application/pdf', body: docToPdf(doc.title, doc.content) },
+      docx: { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', body: docToDocx(doc.title, doc.content) },
+    };
+    const format = formats[req.params.format];
+    if (!format) throw new HttpError(400, 'Export format must be md, txt, pdf or docx.');
+    res.setHeader('Content-Type', format.type);
+    res.setHeader('Content-Disposition', `attachment; filename="${base}.${req.params.format}"`);
+    res.send(format.body);
   }));
 
   /* --------------------------- static client --------------------------- */
