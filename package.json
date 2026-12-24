@@ -39,7 +39,8 @@
   "name": "ajaia-collab-docs",
   "private": true,
   "scripts": {
-    "build": "tsc -p server/tsconfig.json --noEmit && vite build --config client/vite.config.ts",
+    "build": "tsc -p server/tsconfig.build.json && vite build --config client/vite.config.ts",
+    "build:server": "tsc -p server/tsconfig.build.json",
     "dev": "concurrently -n api,web -c blue,green \"tsx watch server/src/index.ts\" \"vite --config client/vite.config.ts\"",
     "seed": "tsx server/src/seed.ts",
     "start": "tsx server/src/index.ts",
