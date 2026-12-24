@@ -37,25 +37,24 @@
 - Sharing by email as editor or viewer; role changes; revocation; owned vs shared clearly distinguished
 - Server-side authorisation on every document operation (tested: strangers and revoked users get `403`, viewers cannot edit)
 - Dashboard search, filters, grid/list views, empty states; responsive layout
-- Version history with restore; Markdown export; collaborator awareness via polling
-- 10 automated tests passing; TypeScript and production build passing; browser QA flow passing
+- Version history with restore; export to Word/PDF/TXT/Markdown; live presence indicators; comments and suggestion mode; commenter role; live table of contents; Ctrl/Cmd+S save
+- 20 automated tests passing; TypeScript and production build passing; browser QA and live production audit passing
 
 ## What is incomplete / intentionally excluded
 
 - **Live deployment** — deployed on Vercel with Neon Postgres; API health, demo login, owned/shared document listing and viewer role verified against production on 2026-12-24.
 - No real-time co-editing (polling + explicit conflict warning + version history instead)
 - Sharing requires an existing account (no email invitations)
-- No comments, suggestion mode, public link sharing, or PDF export
+- No public link sharing
 - `.docx` import drops images/tables/complex styles
 - Postgres adapter is code-reviewed and shares the tested store interface, but final proof is signing in on the deployed instance
 
 ## With another 2–4 hours
 
 1. Email invitations with expiring tokens
-2. WebSocket presence indicators
-3. Comments anchored to text ranges
-4. Optimistic-concurrency save check with a merge prompt instead of last-save-wins
-5. PDF and `.docx` export
+2. True real-time co-editing (CRDT) instead of polling + presence
+3. Optimistic-concurrency save check with a merge prompt instead of last-save-wins
+4. Public link sharing with expiry
 
 ## Deployment (candidate step)
 
