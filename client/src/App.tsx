@@ -42,6 +42,16 @@ export default function App() {
     api.me().then(({ user: me }) => setUser(me)).catch(() => setUser(null)).finally(() => setChecking(false));
   }, []);
 
+  useEffect(() => {
+    const onUnauthorized = () => {
+      setUser(null);
+      window.location.hash = '#/';
+      notify('Your session expired. Please sign in again.', 'error');
+    };
+    window.addEventListener('ajaia:unauthorized', onUnauthorized);
+    return () => window.removeEventListener('ajaia:unauthorized', onUnauthorized);
+  }, [notify]);
+
   if (checking) return <div className="center-state"><Loader2 className="spin" size={28} /><p>Loading your workspace…</p></div>;
 
   return (
