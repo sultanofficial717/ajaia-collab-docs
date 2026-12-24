@@ -100,7 +100,7 @@ const decodeEntities = (s: string): string =>
 /** Minimal HTML (as produced by mammoth for .docx) → TipTap JSON. */
 export function htmlToDoc(html: string): DocNode {
   const blocks: DocNode[] = [];
-  const blockPattern = /<(h[1-6]|p|li|blockquote)[^>]*>([\s\S]*?)<\/\1>|<(ul|ol)[^>]*>([\s\S]*?)<\/\3>/gi;
+  const blockPattern = /<(h[1-6]|p|li|blockquote|pre)[^>]*>([\s\S]*?)<\/\1>|<(ul|ol)[^>]*>([\s\S]*?)<\/\3>|<table[^>]*>([\s\S]*?)<\/table>/gi;
   let m: RegExpExecArray | null;
 
   const inline = (fragment: string): DocNode[] => {
@@ -127,7 +127,19 @@ export function htmlToDoc(html: string): DocNode {
     return nodes;
   };
 
-  while ((m = blockPattern.exec(html)) !== null) {
+    while ((m = blockPattern.exec(html)) !== null) {
+        if (m[5] !== undefined) {
+      // Tables become editable paragraphs, one per row, cells separated.
+      const rowPattern = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
+      let row: RegExpExecArray | null;
+      while ((row = rowPattern.exec(m[5])) !== null) {
+        const cells = [...row[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)]
+          .map((c) => decodeEntities(c[1].replace(/<[^>]+>/g, '')).trim())
+          .filter(Boolean);
+        if (cells.length) blocks.push(paragraph([text(cells.join('  |  '))]));
+      }
+      continue;
+    }
     if (m[3]) {
       const items: DocNode[] = [];
       const liPattern = /<li[^>]*>([\s\S]*?)<\/li>/gi;
@@ -142,6 +154,9 @@ export function htmlToDoc(html: string): DocNode {
     const content = inline(m[2]);
     if (tag.startsWith('h')) {
       blocks.push({ type: 'heading', attrs: { level: Math.min(3, Number(tag[1])) }, content });
+    } else if (tag === 'pre') {
+      const value = decodeEntities(m[2].replace(/<[^>]+>/g, ''));
+      if (value.trim()) blocks.push({ type: 'codeBlock', content: [text(value)] });
     } else if (tag === 'blockquote') {
       blocks.push({ type: 'blockquote', content: [paragraph(content)] });
     } else if (tag === 'p') {
