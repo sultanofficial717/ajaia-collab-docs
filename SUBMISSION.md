@@ -4,7 +4,7 @@
 **Candidate:** Talha Rehman
 **Source code:** https://github.com/sultanofficial717/ajaia-collab-docs
 **Live product URL:** https://ajaia-collab-docs-three.vercel.app (Vercel + Neon Postgres; demo accounts below)
-**Walkthrough video:** see `WALKTHROUGH_URL.txt` (script in `docs/WALKTHROUGH_SCRIPT.md`)
+**Walkthrough video:** https://drive.google.com/file/d/1F54oygrvEv4m6IG6uhkhCnhBEKFPm6Wx/view?usp=sharing
 
 ## What is included
 
@@ -13,7 +13,7 @@
 - `docs/ARCHITECTURE.md` — architecture and tradeoff note
 - `docs/AI_WORKFLOW.md` — AI tools, what was changed/rejected, verification
 - `docs/WALKTHROUGH_SCRIPT.md` — timed 3–5 minute demo script
-- `WALKTHROUGH_URL.txt` — placeholder for the recorded walkthrough link
+- `WALKTHROUGH_URL.txt` — recorded walkthrough video link
 - `screenshots/` — sign-in, dashboard, editor, sharing dialog, import, shared-with-me, viewer mode, mobile
 - `samples/sample-import.md` — a file to try the import flow with
 - `render.yaml` + `Dockerfile` — one-service deployment configuration
